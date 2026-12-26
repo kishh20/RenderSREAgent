@@ -1,0 +1,64 @@
+{
+  "current_status": "UP",
+  "consecutive_failures": 0,
+  "consecutive_slow": 0,
+  "slow_alert_active": false,
+  "restart_timestamps": [],
+  "last_daily_summary_date": "2026-12-26",
+  "last_ssl_alert_date": "",
+  "last_check_ist": "2026-12-27 01:52:09 IST",
+  "last_telegram_update_id": 128826714,
+  "visitors_today": 1,
+  "visitors_unique": 1,
+  "visitors_total": 1,
+  "incidents": [
+    {
+      "id": "INC-1797775826",
+      "start_time_ist": "2026-12-20 19:40:26 IST",
+      "start_epoch": 1797775826.277216,
+      "end_time_ist": "2026-12-20 23:48:55 IST",
+      "duration_sec": 14908,
+      "reason": "HTTP 429",
+      "status_code": 429,
+      "auto_restart_attempted": false,
+      "auto_restart_succeeded": false,
+      "ai_diagnosis": "Root Cause: Service unreachable or failed health verification (HTTP 429).\nEvidence: HTTP status=429, latency=40ms after 3 retries.\nFix: Verify Render deployment status and ensure /health returns HTTP 200 with expected keyword."
+    },
+    {
+      "id": "INC-1797687202",
+      "start_time_ist": "2026-12-19 19:03:22 IST",
+      "start_epoch": 1797687202.271926,
+      "end_time_ist": "2026-12-19 23:20:05 IST",
+      "duration_sec": 15403,
+      "reason": "HTTP 429",
+      "status_code": 429,
+      "auto_restart_attempted": false,
+      "auto_restart_succeeded": false,
+      "ai_diagnosis": "Line 1 - Root Cause: Render's edge proxy is rate-limiting incoming traffic before it reaches the container, likely triggered by high-frequency external monitoring against a spun-down free service.\nLine 2 - Evidence: Target returned HTTP 429 in 40 ms with no request reaching Uvicorn logs following the 07:52:23 application shutdown.\nLine 3 - Fix: Lower the polling interval on external uptime monitors/health checkers or upgrade the service to a paid instance plan to avoid edge rate limits."
+    },
+    {
+      "id": "INC-1797622900",
+      "start_time_ist": "2026-12-19 01:11:40 IST",
+      "start_epoch": 1797622900.716294,
+      "end_time_ist": "2026-12-19 04:35:16 IST",
+      "duration_sec": 12216,
+      "reason": "HTTP 503",
+      "status_code": 503,
+      "auto_restart_attempted": false,
+      "auto_restart_succeeded": false,
+      "ai_diagnosis": "Line 1 - Root Cause: The service is running on Render's free tier and was spun down into sleep mode after exactly 15 minutes of inactivity.\nLine 2 - Evidence: Graceful container shutdowns occurred precisely 15 minutes after traffic (e.g., 15:06:34 request followed by 15:21:34 shutdown), yielding gateway HTTP 503 on subsequent checks.\nLine 3 - Fix: Upgrade the service to a paid Render instance type to keep it always running, or set up an external health check ping every 10 minutes to prevent idle spin-down."
+    },
+    {
+      "id": "INC-1792654741",
+      "start_time_ist": "2026-10-22 13:09:01 IST",
+      "start_epoch": 1792654741.484172,
+      "end_time_ist": "2026-10-22 13:09:33 IST",
+      "duration_sec": 32,
+      "reason": "HTTP 404",
+      "status_code": 404,
+      "auto_restart_attempted": false,
+      "auto_restart_succeeded": false,
+      "ai_diagnosis": "Root Cause: The requested health check path `/health` is not defined or mapped in the application's routing table.\nEvidence: Target URL returned HTTP Status Code 404 with 910 ms latency.\nFix: Add a `GET /health` route returning HTTP 200 in the application code, or update Render's \"Health Check Path\" setting to match an existing endpoint."
+    }
+  ]
+}
