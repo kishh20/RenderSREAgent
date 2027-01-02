@@ -1,0 +1,304 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta http-equiv="refresh" content="300">
+  <title>Hallucination Detector — SRE Status & Self-Healing Monitor</title>
+  <style>
+    :root {
+      --bg: #0b0f19;
+      --card: #111827;
+      --border: #1f2937;
+      --text: #f9fafb;
+      --muted: #9ca3af;
+      --green: #10b981;
+      --amber: #f59e0b;
+      --red: #ef4444;
+      --blue: #3b82f6;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.5;
+      padding: 2rem 1rem;
+    }
+    .container { max-width: 960px; margin: 0 auto; }
+    .header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 1rem;
+      padding: 1.5rem;
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      margin-bottom: 1.5rem;
+    }
+    .title-group h1 { font-size: 1.35rem; font-weight: 700; }
+    .title-group a { color: var(--muted); font-size: 0.88rem; text-decoration: none; }
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.5rem;
+      padding: 0.5rem 1rem;
+      border-radius: 999px;
+      font-weight: 600;
+      font-size: 0.9rem;
+    }
+    .badge-up { background: rgba(16, 185, 129, 0.15); color: var(--green); border: 1px solid rgba(16, 185, 129, 0.35); }
+    .badge-down { background: rgba(239, 68, 68, 0.15); color: var(--red); border: 1px solid rgba(239, 68, 68, 0.35); }
+    .dot { width: 9px; height: 9px; border-radius: 50%; background: currentColor; }
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(175px, 1fr));
+      gap: 1rem;
+      margin-bottom: 1.5rem;
+    }
+    .metric-card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 1.15rem;
+    }
+    .metric-label { color: var(--muted); font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.04em; }
+    .metric-val { font-size: 1.55rem; font-weight: 700; margin-top: 0.25rem; }
+    .metric-sub { color: var(--muted); font-size: 0.78rem; margin-top: 0.15rem; }
+    .panel {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 1.4rem;
+      margin-bottom: 1.5rem;
+    }
+    .panel-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 1rem;
+    }
+    .panel-header h2 { font-size: 1.05rem; font-weight: 600; }
+    .uptime-strip {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(6px, 1fr));
+      gap: 3px;
+      height: 30px;
+      align-items: stretch;
+    }
+    .uptime-bar { border-radius: 3px; transition: opacity 0.15s; }
+    .uptime-bar:hover { opacity: 0.75; }
+    .bar-up { background: var(--green); }
+    .bar-cold { background: var(--amber); }
+    .bar-down { background: var(--red); }
+    .latency-svg { width: 100%; height: auto; display: block; }
+    .incident-card {
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 1rem;
+      margin-bottom: 0.85rem;
+      background: rgba(255, 255, 255, 0.015);
+    }
+    .incident-header {
+      display: flex;
+      align-items: center;
+      gap: 0.65rem;
+      flex-wrap: wrap;
+      margin-bottom: 0.45rem;
+    }
+    .inc-id { font-family: monospace; font-weight: 700; color: var(--red); }
+    .inc-time { color: var(--muted); font-size: 0.84rem; margin-left: auto; }
+    .inc-reason { font-size: 0.92rem; margin-bottom: 0.5rem; }
+    .ai-box {
+      background: rgba(59, 130, 246, 0.09);
+      border-left: 3px solid var(--blue);
+      padding: 0.65rem 0.85rem;
+      border-radius: 6px;
+      font-size: 0.86rem;
+      color: #dbeafe;
+    }
+    .pill {
+      font-size: 0.75rem;
+      padding: 0.15rem 0.55rem;
+      border-radius: 999px;
+      font-weight: 600;
+    }
+    .pill-healed { background: rgba(16, 185, 129, 0.18); color: var(--green); }
+    .pill-warn { background: rgba(245, 158, 11, 0.18); color: var(--amber); }
+    .empty-state { color: var(--muted); font-size: 0.92rem; padding: 1rem 0; text-align: center; }
+    .footer { text-align: center; color: var(--muted); font-size: 0.8rem; margin-top: 2rem; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header class="header">
+      <div class="title-group">
+        <h1>Hallucination Detector</h1>
+        <a href="https://hallucination-detector-tveu.onrender.com/api/system/health" target="_blank" rel="noopener">https://hallucination-detector-tveu.onrender.com/api/system/health</a>
+      </div>
+      <div class="badge badge-down">
+        <span class="dot"></span>
+        Service Outage Detected
+      </div>
+    </header>
+
+    <section class="grid">
+      <div class="metric-card">
+        <div class="metric-label">Uptime (24h)</div>
+        <div class="metric-val">80.00%</div>
+        <div class="metric-sub">7d: 85.19% · 30d: 92.78%</div>
+      </div>
+      <div class="metric-card">
+        <div class="metric-label">Avg Latency (24h)</div>
+        <div class="metric-val">31759 ms</div>
+        <div class="metric-sub">P95: 36316 ms</div>
+      </div>
+      <div class="metric-card">
+        <div class="metric-label">Cold Starts (24h)</div>
+        <div class="metric-val">4</div>
+        <div class="metric-sub">Threshold: &gt;10s</div>
+      </div>
+      <div class="metric-card">
+        <div class="metric-label">SSL Certificate</div>
+        <div class="metric-val">46 d</div>
+        <div class="metric-sub">Warn &lt; 14 days</div>
+      </div>
+      <div class="metric-card">
+        <div class="metric-label">Real Visitors</div>
+        <div class="metric-val">1 today</div>
+        <div class="metric-sub">1 unique · 1 views</div>
+      </div>
+      <div class="metric-card">
+        <div class="metric-label">Self-Heals (24h)</div>
+        <div class="metric-val">0</div>
+        <div class="metric-sub">Cap: 2/hr via Render API</div>
+      </div>
+    </section>
+
+    <section class="panel">
+      <div class="panel-header">
+        <h2>Recent Check History (Last 90 Checks)</h2>
+        <span style="color: var(--muted); font-size: 0.82rem;">Green = UP · Amber = Cold Start (&gt;10s) · Red = DOWN</span>
+      </div>
+      <div class="uptime-strip">
+        <div class="uptime-bar bar-cold" title="2026-12-06 22:06:48 IST — UP (27325 ms)"></div><div class="uptime-bar bar-cold" title="2026-12-07 04:24:57 IST — UP (36214 ms)"></div><div class="uptime-bar bar-cold" title="2026-12-07 09:24:10 IST — UP (36228 ms)"></div><div class="uptime-bar bar-up" title="2026-12-07 19:55:08 IST — UP (5177 ms)"></div><div class="uptime-bar bar-up" title="2026-12-08 09:11:26 IST — UP (4130 ms)"></div><div class="uptime-bar bar-up" title="2026-12-08 20:24:21 IST — UP (199 ms)"></div><div class="uptime-bar bar-cold" title="2026-12-09 06:33:59 IST — UP (41253 ms)"></div><div class="uptime-bar bar-cold" title="2026-12-09 18:07:40 IST — UP (36262 ms)"></div><div class="uptime-bar bar-up" title="2026-12-10 09:06:29 IST — UP (170 ms)"></div><div class="uptime-bar bar-cold" title="2026-12-11 00:22:20 IST — UP (10292 ms)"></div><div class="uptime-bar bar-cold" title="2026-12-11 14:58:40 IST — UP (36252 ms)"></div><div class="uptime-bar bar-cold" title="2026-12-12 08:13:41 IST — UP (14211 ms)"></div><div class="uptime-bar bar-cold" title="2026-12-12 22:53:01 IST — UP (10102 ms)"></div><div class="uptime-bar bar-cold" title="2026-12-13 12:26:48 IST — UP (36195 ms)"></div><div class="uptime-bar bar-cold" title="2026-12-14 04:02:45 IST — UP (43308 ms)"></div><div class="uptime-bar bar-cold" title="2026-12-14 15:40:03 IST — UP (37342 ms)"></div><div class="uptime-bar bar-cold" title="2026-12-15 13:07:16 IST — UP (36262 ms)"></div><div class="uptime-bar bar-cold" title="2026-12-16 08:39:14 IST — UP (36267 ms)"></div><div class="uptime-bar bar-cold" title="2026-12-16 19:44:18 IST — UP (42241 ms)"></div><div class="uptime-bar bar-cold" title="2026-12-17 03:43:04 IST — UP (10217 ms)"></div><div class="uptime-bar bar-cold" title="2026-12-17 07:54:35 IST — UP (31295 ms)"></div><div class="uptime-bar bar-cold" title="2026-12-17 14:10:39 IST — UP (42196 ms)"></div><div class="uptime-bar bar-cold" title="2026-12-17 20:52:26 IST — UP (49265 ms)"></div><div class="uptime-bar bar-up" title="2026-12-18 01:19:46 IST — UP (5228 ms)"></div><div class="uptime-bar bar-cold" title="2026-12-18 04:39:09 IST — UP (32224 ms)"></div><div class="uptime-bar bar-cold" title="2026-12-18 07:43:49 IST — UP (32228 ms)"></div><div class="uptime-bar bar-up" title="2026-12-18 13:47:14 IST — UP (9168 ms)"></div><div class="uptime-bar bar-up" title="2026-12-18 20:35:37 IST — UP (102 ms)"></div><div class="uptime-bar bar-down" title="2026-12-19 01:11:40 IST — DOWN (154 ms)"></div><div class="uptime-bar bar-cold" title="2026-12-19 04:35:16 IST — UP (40372 ms)"></div><div class="uptime-bar bar-cold" title="2026-12-19 07:30:03 IST — UP (33209 ms)"></div><div class="uptime-bar bar-cold" title="2026-12-19 13:06:55 IST — UP (28194 ms)"></div><div class="uptime-bar bar-down" title="2026-12-19 19:03:22 IST — DOWN (40 ms)"></div><div class="uptime-bar bar-cold" title="2026-12-19 23:20:05 IST — UP (50184 ms)"></div><div class="uptime-bar bar-cold" title="2026-12-20 02:06:27 IST — UP (26264 ms)"></div><div class="uptime-bar bar-cold" title="2026-12-20 04:58:16 IST — UP (26294 ms)"></div><div class="uptime-bar bar-cold" title="2026-12-20 07:39:18 IST — UP (27465 ms)"></div><div class="uptime-bar bar-up" title="2026-12-20 13:29:31 IST — UP (7232 ms)"></div><div class="uptime-bar bar-down" title="2026-12-20 19:40:26 IST — DOWN (40 ms)"></div><div class="uptime-bar bar-cold" title="2026-12-20 23:48:55 IST — UP (43223 ms)"></div><div class="uptime-bar bar-cold" title="2026-12-21 03:15:53 IST — UP (40265 ms)"></div><div class="uptime-bar bar-cold" title="2026-12-21 06:15:31 IST — UP (26244 ms)"></div><div class="uptime-bar bar-cold" title="2026-12-21 11:55:21 IST — UP (40292 ms)"></div><div class="uptime-bar bar-cold" title="2026-12-21 21:24:39 IST — UP (38311 ms)"></div><div class="uptime-bar bar-cold" title="2026-12-22 09:04:04 IST — UP (23225 ms)"></div><div class="uptime-bar bar-cold" title="2026-12-22 16:11:57 IST — UP (39232 ms)"></div><div class="uptime-bar bar-cold" title="2026-12-22 23:11:18 IST — UP (44245 ms)"></div><div class="uptime-bar bar-up" title="2026-12-23 03:57:34 IST — UP (4179 ms)"></div><div class="uptime-bar bar-cold" title="2026-12-23 08:13:11 IST — UP (24251 ms)"></div><div class="uptime-bar bar-up" title="2026-12-23 14:37:41 IST — UP (5143 ms)"></div><div class="uptime-bar bar-cold" title="2026-12-23 22:00:35 IST — UP (38332 ms)"></div><div class="uptime-bar bar-up" title="2026-12-24 02:58:13 IST — UP (8357 ms)"></div><div class="uptime-bar bar-up" title="2026-12-24 07:11:54 IST — UP (5104 ms)"></div><div class="uptime-bar bar-cold" title="2026-12-24 20:39:19 IST — UP (44330 ms)"></div><div class="uptime-bar bar-cold" title="2026-12-25 02:07:18 IST — UP (15264 ms)"></div><div class="uptime-bar bar-cold" title="2026-12-25 06:11:36 IST — UP (11238 ms)"></div><div class="uptime-bar bar-cold" title="2026-12-25 12:28:55 IST — UP (36285 ms)"></div><div class="uptime-bar bar-cold" title="2026-12-25 20:04:29 IST — UP (33148 ms)"></div><div class="uptime-bar bar-cold" title="2026-12-26 01:34:13 IST — UP (34093 ms)"></div><div class="uptime-bar bar-cold" title="2026-12-26 05:22:29 IST — UP (34229 ms)"></div><div class="uptime-bar bar-cold" title="2026-12-26 08:57:13 IST — UP (13099 ms)"></div><div class="uptime-bar bar-cold" title="2026-12-26 15:58:12 IST — UP (44231 ms)"></div><div class="uptime-bar bar-cold" title="2026-12-26 22:05:03 IST — UP (13506 ms)"></div><div class="uptime-bar bar-cold" title="2026-12-27 01:52:09 IST — UP (37097 ms)"></div><div class="uptime-bar bar-up" title="2026-12-27 05:18:40 IST — UP (193 ms)"></div><div class="uptime-bar bar-cold" title="2026-12-27 08:24:16 IST — UP (29266 ms)"></div><div class="uptime-bar bar-cold" title="2026-12-27 15:07:49 IST — UP (36210 ms)"></div><div class="uptime-bar bar-cold" title="2026-12-27 22:06:43 IST — UP (39269 ms)"></div><div class="uptime-bar bar-cold" title="2026-12-28 02:28:16 IST — UP (47204 ms)"></div><div class="uptime-bar bar-cold" title="2026-12-28 06:08:23 IST — UP (25257 ms)"></div><div class="uptime-bar bar-cold" title="2026-12-28 12:51:49 IST — UP (36233 ms)"></div><div class="uptime-bar bar-down" title="2026-12-28 23:27:36 IST — DOWN (50 ms)"></div><div class="uptime-bar bar-cold" title="2026-12-29 06:59:41 IST — UP (37431 ms)"></div><div class="uptime-bar bar-up" title="2026-12-29 14:13:52 IST — UP (7156 ms)"></div><div class="uptime-bar bar-down" title="2026-12-29 22:18:16 IST — DOWN (44 ms)"></div><div class="uptime-bar bar-down" title="2026-12-30 03:57:40 IST — DOWN (85 ms)"></div><div class="uptime-bar bar-up" title="2026-12-30 08:23:34 IST — UP (7138 ms)"></div><div class="uptime-bar bar-cold" title="2026-12-30 23:02:15 IST — UP (14484 ms)"></div><div class="uptime-bar bar-cold" title="2026-12-31 04:24:37 IST — UP (25298 ms)"></div><div class="uptime-bar bar-cold" title="2026-12-31 08:44:57 IST — UP (35307 ms)"></div><div class="uptime-bar bar-cold" title="2026-12-31 16:31:19 IST — UP (42241 ms)"></div><div class="uptime-bar bar-cold" title="2027-01-01 00:04:52 IST — UP (35230 ms)"></div><div class="uptime-bar bar-cold" title="2027-01-01 05:21:44 IST — UP (52435 ms)"></div><div class="uptime-bar bar-up" title="2027-01-01 09:37:58 IST — UP (437 ms)"></div><div class="uptime-bar bar-up" title="2027-01-01 18:11:00 IST — UP (8299 ms)"></div><div class="uptime-bar bar-cold" title="2027-01-02 02:00:24 IST — UP (33244 ms)"></div><div class="uptime-bar bar-cold" title="2027-01-02 06:59:09 IST — UP (28311 ms)"></div><div class="uptime-bar bar-cold" title="2027-01-02 13:42:56 IST — UP (29167 ms)"></div><div class="uptime-bar bar-cold" title="2027-01-02 20:49:30 IST — UP (36316 ms)"></div><div class="uptime-bar bar-down" title="2027-01-03 01:39:09 IST — DOWN (37 ms)"></div>
+      </div>
+    </section>
+
+    <section class="panel">
+      <div class="panel-header">
+        <h2>Response Latency Trend (ms)</h2>
+        <span style="color: var(--muted); font-size: 0.82rem;">Last check: 2027-01-03 01:39:09 IST</span>
+      </div>
+      
+    <svg viewBox="0 0 860 210" class="latency-svg" role="img" aria-label="Latency chart">
+      <defs>
+        <linearGradient id="latGrad" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stop-color="#10b981" stop-opacity="0.32"/>
+          <stop offset="100%" stop-color="#10b981" stop-opacity="0.0"/>
+        </linearGradient>
+      </defs>
+      <line x1="44" y1="24" x2="816" y2="24" stroke="#1f2937" stroke-dasharray="4"/>
+      <line x1="44" y1="105.0" x2="816" y2="105.0" stroke="#1f2937" stroke-dasharray="4"/>
+      <line x1="44" y1="186" x2="816" y2="186" stroke="#374151"/>
+      <text x="6" y="28" fill="#9ca3af" font-size="11">52435ms</text>
+      <text x="6" y="109.0" fill="#9ca3af" font-size="11">26217ms</text>
+      <text x="6" y="186" fill="#9ca3af" font-size="11">0ms</text>
+      <polygon points="44.0,186.0 44.0,55.5 54.9,154.4 65.7,89.3 76.6,55.6 87.5,33.8 98.4,169.8 109.2,86.4 120.1,86.4 131.0,157.7 141.9,185.7 152.7,185.5 163.6,61.3 174.5,83.4 185.4,98.9 196.2,185.9 207.1,31.0 218.0,104.9 228.8,104.8 239.7,101.1 250.6,163.7 261.5,185.9 272.3,52.5 283.2,61.6 294.1,104.9 305.0,61.5 315.8,67.6 326.7,114.2 337.6,64.8 348.5,49.3 359.3,173.1 370.2,111.1 381.1,170.1 391.9,67.6 402.8,160.2 413.7,170.2 424.6,49.0 435.4,138.8 446.3,151.3 457.2,73.9 468.1,83.6 478.9,80.7 489.8,80.2 500.7,145.5 511.5,49.3 522.4,144.3 533.3,71.4 544.2,185.4 555.0,95.6 565.9,74.1 576.8,64.7 587.7,40.2 598.5,108.0 609.4,74.1 620.3,185.8 631.2,70.4 642.0,163.9 652.9,185.9 663.8,185.7 674.6,163.9 685.5,141.3 696.4,107.8 707.3,76.9 718.1,55.5 729.0,77.2 739.9,24.0 750.8,184.6 761.6,160.4 772.5,83.3 783.4,98.5 794.3,95.9 805.1,73.8 816.0,185.9 816.0,186.0" fill="url(#latGrad)"/>
+      <polyline fill="none" stroke="#10b981" stroke-width="2.2" points="44.0,55.5 54.9,154.4 65.7,89.3 76.6,55.6 87.5,33.8 98.4,169.8 109.2,86.4 120.1,86.4 131.0,157.7 141.9,185.7 152.7,185.5 163.6,61.3 174.5,83.4 185.4,98.9 196.2,185.9 207.1,31.0 218.0,104.9 228.8,104.8 239.7,101.1 250.6,163.7 261.5,185.9 272.3,52.5 283.2,61.6 294.1,104.9 305.0,61.5 315.8,67.6 326.7,114.2 337.6,64.8 348.5,49.3 359.3,173.1 370.2,111.1 381.1,170.1 391.9,67.6 402.8,160.2 413.7,170.2 424.6,49.0 435.4,138.8 446.3,151.3 457.2,73.9 468.1,83.6 478.9,80.7 489.8,80.2 500.7,145.5 511.5,49.3 522.4,144.3 533.3,71.4 544.2,185.4 555.0,95.6 565.9,74.1 576.8,64.7 587.7,40.2 598.5,108.0 609.4,74.1 620.3,185.8 631.2,70.4 642.0,163.9 652.9,185.9 663.8,185.7 674.6,163.9 685.5,141.3 696.4,107.8 707.3,76.9 718.1,55.5 729.0,77.2 739.9,24.0 750.8,184.6 761.6,160.4 772.5,83.3 783.4,98.5 794.3,95.9 805.1,73.8 816.0,185.9"/>
+      <circle cx="44.0" cy="55.5" r="4.5" fill="#f59e0b"><title>2026-12-16 19:44:18 IST | UP | 42241ms</title></circle><circle cx="54.9" cy="154.4" r="4.5" fill="#f59e0b"><title>2026-12-17 03:43:04 IST | UP | 10217ms</title></circle><circle cx="65.7" cy="89.3" r="4.5" fill="#f59e0b"><title>2026-12-17 07:54:35 IST | UP | 31295ms</title></circle><circle cx="76.6" cy="55.6" r="4.5" fill="#f59e0b"><title>2026-12-17 14:10:39 IST | UP | 42196ms</title></circle><circle cx="87.5" cy="33.8" r="4.5" fill="#f59e0b"><title>2026-12-17 20:52:26 IST | UP | 49265ms</title></circle><circle cx="98.4" cy="169.8" r="2.5" fill="#10b981"><title>2026-12-18 01:19:46 IST | UP | 5228ms</title></circle><circle cx="109.2" cy="86.4" r="4.5" fill="#f59e0b"><title>2026-12-18 04:39:09 IST | UP | 32224ms</title></circle><circle cx="120.1" cy="86.4" r="4.5" fill="#f59e0b"><title>2026-12-18 07:43:49 IST | UP | 32228ms</title></circle><circle cx="131.0" cy="157.7" r="2.5" fill="#10b981"><title>2026-12-18 13:47:14 IST | UP | 9168ms</title></circle><circle cx="141.9" cy="185.7" r="2.5" fill="#10b981"><title>2026-12-18 20:35:37 IST | UP | 102ms</title></circle><circle cx="152.7" cy="185.5" r="4.5" fill="#ef4444"><title>2026-12-19 01:11:40 IST | DOWN | 154ms</title></circle><circle cx="163.6" cy="61.3" r="4.5" fill="#f59e0b"><title>2026-12-19 04:35:16 IST | UP | 40372ms</title></circle><circle cx="174.5" cy="83.4" r="4.5" fill="#f59e0b"><title>2026-12-19 07:30:03 IST | UP | 33209ms</title></circle><circle cx="185.4" cy="98.9" r="4.5" fill="#f59e0b"><title>2026-12-19 13:06:55 IST | UP | 28194ms</title></circle><circle cx="196.2" cy="185.9" r="4.5" fill="#ef4444"><title>2026-12-19 19:03:22 IST | DOWN | 40ms</title></circle><circle cx="207.1" cy="31.0" r="4.5" fill="#f59e0b"><title>2026-12-19 23:20:05 IST | UP | 50184ms</title></circle><circle cx="218.0" cy="104.9" r="4.5" fill="#f59e0b"><title>2026-12-20 02:06:27 IST | UP | 26264ms</title></circle><circle cx="228.8" cy="104.8" r="4.5" fill="#f59e0b"><title>2026-12-20 04:58:16 IST | UP | 26294ms</title></circle><circle cx="239.7" cy="101.1" r="4.5" fill="#f59e0b"><title>2026-12-20 07:39:18 IST | UP | 27465ms</title></circle><circle cx="250.6" cy="163.7" r="2.5" fill="#10b981"><title>2026-12-20 13:29:31 IST | UP | 7232ms</title></circle><circle cx="261.5" cy="185.9" r="4.5" fill="#ef4444"><title>2026-12-20 19:40:26 IST | DOWN | 40ms</title></circle><circle cx="272.3" cy="52.5" r="4.5" fill="#f59e0b"><title>2026-12-20 23:48:55 IST | UP | 43223ms</title></circle><circle cx="283.2" cy="61.6" r="4.5" fill="#f59e0b"><title>2026-12-21 03:15:53 IST | UP | 40265ms</title></circle><circle cx="294.1" cy="104.9" r="4.5" fill="#f59e0b"><title>2026-12-21 06:15:31 IST | UP | 26244ms</title></circle><circle cx="305.0" cy="61.5" r="4.5" fill="#f59e0b"><title>2026-12-21 11:55:21 IST | UP | 40292ms</title></circle><circle cx="315.8" cy="67.6" r="4.5" fill="#f59e0b"><title>2026-12-21 21:24:39 IST | UP | 38311ms</title></circle><circle cx="326.7" cy="114.2" r="4.5" fill="#f59e0b"><title>2026-12-22 09:04:04 IST | UP | 23225ms</title></circle><circle cx="337.6" cy="64.8" r="4.5" fill="#f59e0b"><title>2026-12-22 16:11:57 IST | UP | 39232ms</title></circle><circle cx="348.5" cy="49.3" r="4.5" fill="#f59e0b"><title>2026-12-22 23:11:18 IST | UP | 44245ms</title></circle><circle cx="359.3" cy="173.1" r="2.5" fill="#10b981"><title>2026-12-23 03:57:34 IST | UP | 4179ms</title></circle><circle cx="370.2" cy="111.1" r="4.5" fill="#f59e0b"><title>2026-12-23 08:13:11 IST | UP | 24251ms</title></circle><circle cx="381.1" cy="170.1" r="2.5" fill="#10b981"><title>2026-12-23 14:37:41 IST | UP | 5143ms</title></circle><circle cx="391.9" cy="67.6" r="4.5" fill="#f59e0b"><title>2026-12-23 22:00:35 IST | UP | 38332ms</title></circle><circle cx="402.8" cy="160.2" r="2.5" fill="#10b981"><title>2026-12-24 02:58:13 IST | UP | 8357ms</title></circle><circle cx="413.7" cy="170.2" r="2.5" fill="#10b981"><title>2026-12-24 07:11:54 IST | UP | 5104ms</title></circle><circle cx="424.6" cy="49.0" r="4.5" fill="#f59e0b"><title>2026-12-24 20:39:19 IST | UP | 44330ms</title></circle><circle cx="435.4" cy="138.8" r="4.5" fill="#f59e0b"><title>2026-12-25 02:07:18 IST | UP | 15264ms</title></circle><circle cx="446.3" cy="151.3" r="4.5" fill="#f59e0b"><title>2026-12-25 06:11:36 IST | UP | 11238ms</title></circle><circle cx="457.2" cy="73.9" r="4.5" fill="#f59e0b"><title>2026-12-25 12:28:55 IST | UP | 36285ms</title></circle><circle cx="468.1" cy="83.6" r="4.5" fill="#f59e0b"><title>2026-12-25 20:04:29 IST | UP | 33148ms</title></circle><circle cx="478.9" cy="80.7" r="4.5" fill="#f59e0b"><title>2026-12-26 01:34:13 IST | UP | 34093ms</title></circle><circle cx="489.8" cy="80.2" r="4.5" fill="#f59e0b"><title>2026-12-26 05:22:29 IST | UP | 34229ms</title></circle><circle cx="500.7" cy="145.5" r="4.5" fill="#f59e0b"><title>2026-12-26 08:57:13 IST | UP | 13099ms</title></circle><circle cx="511.5" cy="49.3" r="4.5" fill="#f59e0b"><title>2026-12-26 15:58:12 IST | UP | 44231ms</title></circle><circle cx="522.4" cy="144.3" r="4.5" fill="#f59e0b"><title>2026-12-26 22:05:03 IST | UP | 13506ms</title></circle><circle cx="533.3" cy="71.4" r="4.5" fill="#f59e0b"><title>2026-12-27 01:52:09 IST | UP | 37097ms</title></circle><circle cx="544.2" cy="185.4" r="2.5" fill="#10b981"><title>2026-12-27 05:18:40 IST | UP | 193ms</title></circle><circle cx="555.0" cy="95.6" r="4.5" fill="#f59e0b"><title>2026-12-27 08:24:16 IST | UP | 29266ms</title></circle><circle cx="565.9" cy="74.1" r="4.5" fill="#f59e0b"><title>2026-12-27 15:07:49 IST | UP | 36210ms</title></circle><circle cx="576.8" cy="64.7" r="4.5" fill="#f59e0b"><title>2026-12-27 22:06:43 IST | UP | 39269ms</title></circle><circle cx="587.7" cy="40.2" r="4.5" fill="#f59e0b"><title>2026-12-28 02:28:16 IST | UP | 47204ms</title></circle><circle cx="598.5" cy="108.0" r="4.5" fill="#f59e0b"><title>2026-12-28 06:08:23 IST | UP | 25257ms</title></circle><circle cx="609.4" cy="74.1" r="4.5" fill="#f59e0b"><title>2026-12-28 12:51:49 IST | UP | 36233ms</title></circle><circle cx="620.3" cy="185.8" r="4.5" fill="#ef4444"><title>2026-12-28 23:27:36 IST | DOWN | 50ms</title></circle><circle cx="631.2" cy="70.4" r="4.5" fill="#f59e0b"><title>2026-12-29 06:59:41 IST | UP | 37431ms</title></circle><circle cx="642.0" cy="163.9" r="2.5" fill="#10b981"><title>2026-12-29 14:13:52 IST | UP | 7156ms</title></circle><circle cx="652.9" cy="185.9" r="4.5" fill="#ef4444"><title>2026-12-29 22:18:16 IST | DOWN | 44ms</title></circle><circle cx="663.8" cy="185.7" r="4.5" fill="#ef4444"><title>2026-12-30 03:57:40 IST | DOWN | 85ms</title></circle><circle cx="674.6" cy="163.9" r="2.5" fill="#10b981"><title>2026-12-30 08:23:34 IST | UP | 7138ms</title></circle><circle cx="685.5" cy="141.3" r="4.5" fill="#f59e0b"><title>2026-12-30 23:02:15 IST | UP | 14484ms</title></circle><circle cx="696.4" cy="107.8" r="4.5" fill="#f59e0b"><title>2026-12-31 04:24:37 IST | UP | 25298ms</title></circle><circle cx="707.3" cy="76.9" r="4.5" fill="#f59e0b"><title>2026-12-31 08:44:57 IST | UP | 35307ms</title></circle><circle cx="718.1" cy="55.5" r="4.5" fill="#f59e0b"><title>2026-12-31 16:31:19 IST | UP | 42241ms</title></circle><circle cx="729.0" cy="77.2" r="4.5" fill="#f59e0b"><title>2027-01-01 00:04:52 IST | UP | 35230ms</title></circle><circle cx="739.9" cy="24.0" r="4.5" fill="#f59e0b"><title>2027-01-01 05:21:44 IST | UP | 52435ms</title></circle><circle cx="750.8" cy="184.6" r="2.5" fill="#10b981"><title>2027-01-01 09:37:58 IST | UP | 437ms</title></circle><circle cx="761.6" cy="160.4" r="2.5" fill="#10b981"><title>2027-01-01 18:11:00 IST | UP | 8299ms</title></circle><circle cx="772.5" cy="83.3" r="4.5" fill="#f59e0b"><title>2027-01-02 02:00:24 IST | UP | 33244ms</title></circle><circle cx="783.4" cy="98.5" r="4.5" fill="#f59e0b"><title>2027-01-02 06:59:09 IST | UP | 28311ms</title></circle><circle cx="794.3" cy="95.9" r="4.5" fill="#f59e0b"><title>2027-01-02 13:42:56 IST | UP | 29167ms</title></circle><circle cx="805.1" cy="73.8" r="4.5" fill="#f59e0b"><title>2027-01-02 20:49:30 IST | UP | 36316ms</title></circle><circle cx="816.0" cy="185.9" r="4.5" fill="#ef4444"><title>2027-01-03 01:39:09 IST | DOWN | 37ms</title></circle>
+    </svg>
+    
+    </section>
+
+    <section class="panel">
+      <div class="panel-header">
+        <h2>Incidents, Self-Healing &amp; Gemini AI Root-Cause Triage</h2>
+      </div>
+      
+            <div class="incident-card">
+              <div class="incident-header">
+                <span class="inc-id">INC-1798920549</span>
+                
+                <span class="inc-time">2027-01-03 01:39:09 IST → Ongoing</span>
+              </div>
+              <div class="inc-reason"><strong>Failing Check:</strong> HTTP 429</div>
+              <div class="ai-box"><strong>🤖 Gemini 3.8 Flash Triage:</strong><br>Root Cause: The service or edge proxy is aggressively rate-limiting incoming traffic, causing health check probes to be throttled.<br>Evidence: HTTP Status Code 429 (Too Many Requests) returned on /api/system/health with 37 ms latency.<br>Fix: Exempt the `/api/system/health` endpoint from application-level rate-limiting middleware or relax the edge proxy request threshold.</div>
+            </div>
+            
+
+            <div class="incident-card">
+              <div class="incident-header">
+                <span class="inc-id">INC-1798562896</span>
+                
+                <span class="inc-time">2026-12-29 22:18:16 IST → 2026-12-30 08:23:34 IST</span>
+              </div>
+              <div class="inc-reason"><strong>Failing Check:</strong> HTTP 429</div>
+              <div class="ai-box"><strong>🤖 Gemini 3.8 Flash Triage:</strong><br>Root Cause: Service unreachable or failed health verification (HTTP 429).<br>Evidence: HTTP status=429, latency=44ms after 3 retries.<br>Fix: Verify Render deployment status and ensure /health returns HTTP 200 with expected keyword.</div>
+            </div>
+            
+
+            <div class="incident-card">
+              <div class="incident-header">
+                <span class="inc-id">INC-1798480656</span>
+                
+                <span class="inc-time">2026-12-28 23:27:36 IST → 2026-12-29 06:59:41 IST</span>
+              </div>
+              <div class="inc-reason"><strong>Failing Check:</strong> HTTP 429</div>
+              <div class="ai-box"><strong>🤖 Gemini 3.8 Flash Triage:</strong><br>Root Cause: Service unreachable or failed health verification (HTTP 429).<br>Evidence: HTTP status=429, latency=50ms after 3 retries.<br>Fix: Verify Render deployment status and ensure /health returns HTTP 200 with expected keyword.</div>
+            </div>
+            
+
+            <div class="incident-card">
+              <div class="incident-header">
+                <span class="inc-id">INC-1797775826</span>
+                
+                <span class="inc-time">2026-12-20 19:40:26 IST → 2026-12-20 23:48:55 IST</span>
+              </div>
+              <div class="inc-reason"><strong>Failing Check:</strong> HTTP 429</div>
+              <div class="ai-box"><strong>🤖 Gemini 3.8 Flash Triage:</strong><br>Root Cause: Service unreachable or failed health verification (HTTP 429).<br>Evidence: HTTP status=429, latency=40ms after 3 retries.<br>Fix: Verify Render deployment status and ensure /health returns HTTP 200 with expected keyword.</div>
+            </div>
+            
+
+            <div class="incident-card">
+              <div class="incident-header">
+                <span class="inc-id">INC-1797687202</span>
+                
+                <span class="inc-time">2026-12-19 19:03:22 IST → 2026-12-19 23:20:05 IST</span>
+              </div>
+              <div class="inc-reason"><strong>Failing Check:</strong> HTTP 429</div>
+              <div class="ai-box"><strong>🤖 Gemini 3.8 Flash Triage:</strong><br>Line 1 - Root Cause: Render&#x27;s edge proxy is rate-limiting incoming traffic before it reaches the container, likely triggered by high-frequency external monitoring against a spun-down free service.<br>Line 2 - Evidence: Target returned HTTP 429 in 40 ms with no request reaching Uvicorn logs following the 07:52:23 application shutdown.<br>Line 3 - Fix: Lower the polling interval on external uptime monitors/health checkers or upgrade the service to a paid instance plan to avoid edge rate limits.</div>
+            </div>
+            
+
+            <div class="incident-card">
+              <div class="incident-header">
+                <span class="inc-id">INC-1797622900</span>
+                
+                <span class="inc-time">2026-12-19 01:11:40 IST → 2026-12-19 04:35:16 IST</span>
+              </div>
+              <div class="inc-reason"><strong>Failing Check:</strong> HTTP 503</div>
+              <div class="ai-box"><strong>🤖 Gemini 3.8 Flash Triage:</strong><br>Line 1 - Root Cause: The service is running on Render&#x27;s free tier and was spun down into sleep mode after exactly 15 minutes of inactivity.<br>Line 2 - Evidence: Graceful container shutdowns occurred precisely 15 minutes after traffic (e.g., 15:06:34 request followed by 15:21:34 shutdown), yielding gateway HTTP 503 on subsequent checks.<br>Line 3 - Fix: Upgrade the service to a paid Render instance type to keep it always running, or set up an external health check ping every 10 minutes to prevent idle spin-down.</div>
+            </div>
+            
+
+            <div class="incident-card">
+              <div class="incident-header">
+                <span class="inc-id">INC-1792654741</span>
+                
+                <span class="inc-time">2026-10-22 13:09:01 IST → 2026-10-22 13:09:33 IST</span>
+              </div>
+              <div class="inc-reason"><strong>Failing Check:</strong> HTTP 404</div>
+              <div class="ai-box"><strong>🤖 Gemini 3.8 Flash Triage:</strong><br>Root Cause: The requested health check path `/health` is not defined or mapped in the application&#x27;s routing table.<br>Evidence: Target URL returned HTTP Status Code 404 with 910 ms latency.<br>Fix: Add a `GET /health` route returning HTTP 200 in the application code, or update Render&#x27;s &quot;Health Check Path&quot; setting to match an existing endpoint.</div>
+            </div>
+            
+    </section>
+
+    <footer class="footer">
+      Powered by Render SRE Self-Healing Agent · Zero-Commit-Spam Orphan <code>gh-pages</code> Telemetry · Updated 2027-01-03 01:39:09 IST
+    </footer>
+  </div>
+</body>
+</html>
